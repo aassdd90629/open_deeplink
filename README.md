@@ -96,15 +96,18 @@ npm run build
 
 每次本機執行 `npm run build` 會自動將版本號遞增（`1.0 -> 1.1 -> 1.2 ...`），並於 `dist/` 產出 `Open-Deeplink-Portable-<版本>.exe`；若打包過程失敗會自動還原版本號。
 
-### GitHub Actions 自動發佈 Release
+### GitHub Actions 一鍵自動發佈 Release
 
-專案已內建 [.github/workflows/release.yml](.github/workflows/release.yml)，支援兩種自動打包發佈方式：
+專案已內建 [.github/workflows/release.yml](.github/workflows/release.yml)（無須在本機手動建立 `git tag`）：
 
-1. **推送版本標籤（推薦）**：
-   ```powershell
-   git tag v1.4
-   git push origin v1.4
-   ```
-2. **GitHub 網頁手動觸發**：進入 Repo 的 **Actions** → **Build and Release Windows Portable** → **Run workflow**（版本標籤留空會自動使用 `package.json` 版本號）。
-
-工作流會自動在 Windows Runner 執行 `npm test` → 打包 `Open-Deeplink-Portable-<版本>.exe` → 產生 `SHA256SUMS.txt` → 自動建立並發佈 GitHub Release。
+1. 進入 Repo 上方的 **Actions** 分頁 → 左側選擇 **Build and Release** → 點擊 **Run workflow**。
+2. 選擇要發佈的分支與參數：
+   - **發佈類型**：`release`（正式版）或 `prerelease`（測試版）
+   - **版本遞增方式**：`none`（沿用目前版本）、`patch`、`minor` 或 `major`
+   - **Release 標題**：留空自動使用 `vX.Y.Z`
+3. 工作流會自動在 Windows Runner 完成：
+   - 自動產生帶 UTC 時間戳記的唯一 Tag（如 `v1.4.0.2612210730`）
+   - 執行 `npm test` 全部單元測試
+   - 打包 `Open-Deeplink-Portable-<版本>.exe`、產生 `SHA256SUMS.txt` 與 GitHub 官方建置來源證明（Build Provenance Attestation）
+   - 自動整理前次 Release 以來的 Commit 清單、下載表格與 `<details>` 技術細節，先以 Draft 上傳完所有檔案後再正式發佈
+   - 若有遞增版本，自動將 `package.json` / `package-lock.json` 版本號 commit 回原分支

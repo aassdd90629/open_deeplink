@@ -1,26 +1,47 @@
-name: Build and Release Windows Portable
+name: Build and Release
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
-      tag:
-        description: '發佈版本標籤（例如 v1.4；留空則自動使用 package.json 版本號）'
+      release_name:
+        description: 'Release 標題（留空自動使用 vX.Y.Z）'
         required: false
+        default: ''
         type: string
+      release_type:
+        description: '發佈類型'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - prerelease
+      version_increment:
+        description: '版本遞增方式（選 none 則沿用目前 package.json 版本）'
+        required: true
+        default: 'minor'
+        type: choice
+        options:
+          - none
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
-  release:
+  build:
+    name: Build Windows Portable & Publish Release
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -31,103 +52,305 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Prepare version metadata
+        id: prep_version
+        shell: pwsh
+        env:
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          VERSION_INCREMENT: ${{ inputs.version_increment }}
+          RELEASE_NAME_INPUT: ${{ inputs.release_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $pkg = Get-Content -Path 'package.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($pkg.version -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
+            throw "無法解析 package.json 版本號：$($pkg.version)"
+          }
+
+          $major = [int]$Matches[1]
+          $minor = [int]$Matches[2]
+          $patch = [int]$Matches[3]
+
+          switch ($env:VERSION_INCREMENT) {
+            'major' { $major++; $minor = 0; $patch = 0 }
+            'minor' { $minor++; $patch = 0 }
+            'patch' { $patch++ }
+            'none'  { }
+            default { throw "不支援的版本遞增方式：$($env:VERSION_INCREMENT)" }
+          }
+
+          $utcNow = (Get-Date).ToUniversalTime()
+          $timestamp = $utcNow.ToString('yyMMddHHmm')
+          $buildDateTime = $utcNow.ToString('yyyy-MM-dd HH:mm:ss')
+
+          $semVer = "$major.$minor.$patch"
+          $displayVer = if ($patch -eq 0) { "$major.$minor" } else { $semVer }
+          $infoVersion = "$semVer($timestamp)"
+          $tagName = "v$semVer.$timestamp"
+          $artifactName = "Open-Deeplink-Portable-$displayVer.exe"
+          $releaseTitle = if (-not [string]::IsNullOrWhiteSpace($env:RELEASE_NAME_INPUT)) {
+            $env:RELEASE_NAME_INPUT.Trim()
+          } else {
+            "v$semVer"
+          }
+
+          "tag_name=$tagName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "semantic_version=$semVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "display_version=$displayVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "info_version=$infoVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "build_datetime=$buildDateTime" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "artifact_name=$artifactName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "release_title=$releaseTitle" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "Version: $infoVersion | Tag: $tagName | Artifact: $artifactName"
+
+      - name: Update version in package.json and package-lock.json
+        env:
+          SEMVER: ${{ steps.prep_version.outputs.semantic_version }}
+          ARTIFACT_NAME: ${{ steps.prep_version.outputs.artifact_name }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const semver = process.env.SEMVER;
+            const artifact = process.env.ARTIFACT_NAME;
+
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.version = semver;
+            if (pkg.build && pkg.build.portable) {
+              pkg.build.portable.artifactName = artifact;
+            }
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+
+            if (fs.existsSync('package-lock.json')) {
+              const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+              lock.version = semver;
+              if (lock.packages && lock.packages['']) {
+                lock.packages[''].version = semver;
+              }
+              fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n', 'utf8');
+            }
+          "
+
       - name: Run unit tests
         run: npm test
 
-      - name: Resolve release metadata
-        id: meta
-        shell: pwsh
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          $rawTag = ''
-          if ($env:EVENT_NAME -eq 'push') {
-            $rawTag = $env:REF_NAME.Trim()
-          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
-            $rawTag = $env:INPUT_TAG.Trim()
-          } else {
-            $pkg = Get-Content -Path 'package.json' -Raw | ConvertFrom-Json
-            if ($pkg.version -match '^(\d+)\.(\d+)\.0$') {
-              $rawTag = "v$($Matches[1]).$($Matches[2])"
-            } else {
-              $rawTag = "v$($pkg.version)"
-            }
-          }
-
-          if ($rawTag -notmatch '^v(\d+)\.(\d+)(?:\.(\d+))?$') {
-            throw "無效的版本標籤格式：$rawTag（請使用 v1.4 或 v1.4.1 格式）"
-          }
-
-          $major = $Matches[1]
-          $minor = $Matches[2]
-          $patch = if ($Matches[3]) { $Matches[3] } else { '0' }
-          $semver = "$major.$minor.$patch"
-          $display = if ($patch -eq '0') { "$major.$minor" } else { $semver }
-          $artifact = "Open-Deeplink-Portable-$display.exe"
-
-          "tag=$rawTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "display=$display" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "artifact=$artifact" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-          Write-Host "Release Tag: $rawTag | SemVer: $semver | Artifact: $artifact"
-
       - name: Build Windows portable executable
+        id: build_exe
         shell: pwsh
         env:
-          BUILD_SEMVER: ${{ steps.meta.outputs.semver }}
-          BUILD_ARTIFACT: ${{ steps.meta.outputs.artifact }}
+          BUILD_ARTIFACT: ${{ steps.prep_version.outputs.artifact_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          npx electron-builder --win portable --publish never "-c.extraMetadata.version=$env:BUILD_SEMVER" "-c.portable.artifactName=$env:BUILD_ARTIFACT"
+          npx electron-builder --win portable --publish never "-c.portable.artifactName=$env:BUILD_ARTIFACT"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $exePath = Join-Path 'dist' $env:BUILD_ARTIFACT
-          if (-not (Test-Path -Path $exePath)) {
+          if (-not (Test-Path -LiteralPath $exePath)) {
             throw "找不到打包產出檔案：$exePath"
           }
 
-          $hash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $fileInfo = Get-Item -LiteralPath $exePath
+          $sizeMb = [Math]::Round($fileInfo.Length / 1MB, 1)
+          $hash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $env:BUILD_ARTIFACT" | Set-Content -Path 'dist/SHA256SUMS.txt' -Encoding ascii
-          Write-Host "SHA256: $hash  $env:BUILD_ARTIFACT"
 
-      - name: Publish GitHub Release
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "size_mb=$sizeMb" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Built $env:BUILD_ARTIFACT ($sizeMb MB) | SHA256: $hash"
+
+      - name: Attest build provenance
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/${{ steps.prep_version.outputs.artifact_name }}
+
+      - name: Prepare release notes
+        id: prep_release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          BUILD_ARTIFACT: ${{ steps.meta.outputs.artifact }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          TAG_NAME: ${{ steps.prep_version.outputs.tag_name }}
+          SEMVER: ${{ steps.prep_version.outputs.semantic_version }}
+          INFO_VERSION: ${{ steps.prep_version.outputs.info_version }}
+          BUILD_DATETIME: ${{ steps.prep_version.outputs.build_datetime }}
+          ARTIFACT_NAME: ${{ steps.prep_version.outputs.artifact_name }}
+          SHA256: ${{ steps.build_exe.outputs.sha256 }}
+          SIZE_MB: ${{ steps.build_exe.outputs.size_mb }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $ErrorActionPreference = 'Continue'
+          $tagExists = [bool](git ls-remote --tags origin | Select-String "refs/tags/$($env:TAG_NAME)$")
+          $ErrorActionPreference = 'Stop'
+
+          "exists=$($tagExists.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($tagExists) {
+            Write-Host "Tag $($env:TAG_NAME) already exists. Skipping release creation."
+            exit 0
+          }
+
+          $repoUrl = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)"
+
+          $ErrorActionPreference = 'Continue'
+          $releasesJson = gh api "repos/$($env:GITHUB_REPOSITORY)/releases" --paginate 2>$null
+          $ErrorActionPreference = 'Stop'
+
+          $lastRelease = $null
+          if ($releasesJson) {
+            try {
+              $lastRelease = ($releasesJson | ConvertFrom-Json) |
+                Where-Object { -not $_.draft } |
+                Sort-Object created_at -Descending |
+                Select-Object -First 1
+            } catch {
+              $lastRelease = $null
+            }
+          }
+
+          $fmt = "- [%h]($repoUrl/commit/%H) %s - %an (%ad)"
+          $logArgs = @('log', "--pretty=format:$fmt", '--date=short', '--no-merges')
+          if ($lastRelease -and $lastRelease.tag_name) {
+            $logArgs += "$($lastRelease.tag_name)..HEAD"
+          } else {
+            $logArgs += '-n'
+            $logArgs += '30'
+          }
+
+          $ErrorActionPreference = 'Continue'
+          $commits = & git @logArgs 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            $commits = & git log "--pretty=format:$fmt" --date=short --no-merges -n 30
+          }
+          $ErrorActionPreference = 'Stop'
+
+          $commitLines = @($commits | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+          $commitCount = $commitLines.Count
+          $commitsText = if ($commitCount -gt 0) { $commitLines -join "`n" } else { 'No new commits found.' }
+
+          $releaseTypeLabel = if ($env:RELEASE_TYPE -eq 'release') { 'Release' } else { 'Pre-Release' }
+          $prereleaseNote = if ($env:RELEASE_TYPE -eq 'prerelease') {
+            "`n> **NOTE:** This is a pre-release version. Use at your own risk.`n"
+          } else {
+            ''
+          }
+
+          $exeDownloadUrl = "$repoUrl/releases/download/$($env:TAG_NAME)/$($env:ARTIFACT_NAME)"
+          $shaDownloadUrl = "$repoUrl/releases/download/$($env:TAG_NAME)/SHA256SUMS.txt"
+          $shortSha = $env:COMMIT_SHA.Substring(0, 7)
+
+          $notes = @"
+          **Version:** v$($env:SEMVER)
+          **Release Type:** $releaseTypeLabel
+          **Build Time:** $($env:BUILD_DATETIME) (UTC)
+
+          ---
+
+          ### Download
+
+          | Type | File | Size | Description |
+          |------|------|------|-------------|
+          | Portable | **[$($env:ARTIFACT_NAME)]($exeDownloadUrl)** | $($env:SIZE_MB) MB | Windows 免安裝桌面版（內建 Chromium，下載即執行） |
+          | Checksum | **[SHA256SUMS.txt]($shaDownloadUrl)** | - | 執行檔 SHA-256 校驗碼 |
+
+          ### What's New
+          $commitsText
+
+          Total commits: $commitCount
+
+          ### Installation
+
+          **Portable ($($env:ARTIFACT_NAME))**
+          1. 下載 ``$($env:ARTIFACT_NAME)``。
+          2. 直接雙擊執行即可（免安裝，設定會自動保存在本機使用者目錄）。
+          $prereleaseNote
+          <details>
+          <summary>Technical Details</summary>
+
+          | Item | Value |
+          |------|-------|
+          | Full Build Version | $($env:INFO_VERSION) |
+          | Build Date/Time (UTC) | $($env:BUILD_DATETIME) |
+          | SHA-256 | ``$($env:SHA256)`` |
+          | Source Commit | [$shortSha]($repoUrl/commit/$($env:COMMIT_SHA)) |
+
+          </details>
+          "@
+
+          # Dedent here-string cleanly
+          $cleanNotes = ($notes -split "`r?`n" | ForEach-Object { $_ -replace '^          ', '' }) -join "`n"
+          [System.IO.File]::WriteAllText('dist/RELEASE_NOTES.md', $cleanNotes, [System.Text.UTF8Encoding]::new($false))
+
+      - name: Upload complete draft release
+        if: steps.prep_release.outputs.exists == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.prep_version.outputs.tag_name }}
+          RELEASE_TITLE: ${{ steps.prep_version.outputs.release_title }}
+          BUILD_ARTIFACT: ${{ steps.prep_version.outputs.artifact_name }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $exePath = Join-Path 'dist' $env:BUILD_ARTIFACT
           $shaPath = 'dist/SHA256SUMS.txt'
 
+          $argsList = @(
+            'release', 'create', $env:RELEASE_TAG,
+            $exePath, $shaPath,
+            '--draft',
+            '--target', $env:COMMIT_SHA,
+            '--title', $env:RELEASE_TITLE,
+            '--notes-file', 'dist/RELEASE_NOTES.md'
+          )
+          if ($env:RELEASE_TYPE -eq 'prerelease') {
+            $argsList += '--prerelease'
+          }
+
+          & gh @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish complete release
+        if: steps.prep_release.outputs.exists == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.prep_version.outputs.tag_name }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $argsList = @('release', 'edit', $env:RELEASE_TAG, '--draft=false')
+          if ($env:RELEASE_TYPE -eq 'release') {
+            $argsList += '--latest'
+          }
+          & gh @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Commit version bump
+        if: steps.prep_release.outputs.exists == 'false' && inputs.version_increment != 'none'
+        shell: pwsh
+        env:
+          SEMVER: ${{ steps.prep_version.outputs.semantic_version }}
+          RELEASE_TAG: ${{ steps.prep_version.outputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add package.json package-lock.json
+
           $ErrorActionPreference = 'Continue'
-          gh release view $env:RELEASE_TAG 1>$null 2>$null
-          $releaseExists = ($LASTEXITCODE -eq 0)
+          git diff --cached --quiet
+          $hasChanges = ($LASTEXITCODE -ne 0)
           $ErrorActionPreference = 'Stop'
 
-          if ($releaseExists) {
-            Write-Host "Release $env:RELEASE_TAG 已存在，更新附件..."
-            gh release upload $env:RELEASE_TAG $exePath $shaPath --clobber
-          } else {
-            Write-Host "建立新 Release：$env:RELEASE_TAG"
-            $argsList = @(
-              'release', 'create', $env:RELEASE_TAG,
-              $exePath, $shaPath,
-              '--title', $env:RELEASE_TAG,
-              '--generate-notes',
-              '--latest'
-            )
-            if ($env:EVENT_NAME -eq 'workflow_dispatch') {
-              $argsList += @('--target', $env:COMMIT_SHA)
-            }
-            & gh @argsList
+          if ($hasChanges) {
+            git commit -m "chore: bump version to v$($env:SEMVER) for release $($env:RELEASE_TAG)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git push origin "HEAD:$($env:REF_NAME)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
