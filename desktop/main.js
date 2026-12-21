@@ -27,6 +27,9 @@ const {
   BEANFUN_LOGIN_URL,
   BEANFUN_PORTAL_URL,
   BEANFUN_SESSION_PARTITION,
+  isBeanfunCoreOrigin,
+  isAllowedBeanfunWindowUrl,
+  redactUriForLog,
   normalizeBeanfunDeeplink,
   normalizeQrImageDataUrl,
   extractInitLoginPayload,
@@ -344,7 +347,7 @@ async function handleBeanfunExternalProtocol(targetUrl, parentWin) {
       cancelId: 1,
       title: '開啟外部應用程式',
       message: `Beanfun 官網要求開啟外部協定 (${info.protocol})`,
-      detail: targetUrl.length > 240 ? `${targetUrl.slice(0, 240)}...` : targetUrl,
+      detail: `目標：${redactUriForLog(targetUrl)}`,
     });
     if (choice.response !== 0) {
       return true;
@@ -354,10 +357,21 @@ async function handleBeanfunExternalProtocol(targetUrl, parentWin) {
   try {
     await shell.openExternal(targetUrl);
   } catch (err) {
-    console.error('Failed to open external game protocol:', targetUrl, err);
+    console.error('Failed to open external game protocol:', redactUriForLog(targetUrl), err);
     showNotification('無法喚起外部啟動器', `請確認已安裝官方遊戲啟動器 (${info.protocol})`);
   }
   return true;
+}
+
+function openUnlistedHttpsExternally(targetUrl) {
+  try {
+    const parsed = new URL(targetUrl);
+    if (parsed.protocol === 'https:') {
+      void shell.openExternal(parsed.toString());
+    }
+  } catch {
+    // Ignore malformed external URLs
+  }
 }
 
 function wireBeanfunNavigationGuards(win) {
@@ -368,6 +382,11 @@ function wireBeanfunNavigationGuards(win) {
     if (info.isExternal) {
       event.preventDefault();
       void handleBeanfunExternalProtocol(targetUrl, win);
+      return;
+    }
+    if (!isAllowedBeanfunWindowUrl(targetUrl)) {
+      event.preventDefault();
+      openUnlistedHttpsExternally(targetUrl);
     }
   });
 
@@ -375,6 +394,10 @@ function wireBeanfunNavigationGuards(win) {
     const info = classifyExternalProtocol(targetUrl);
     if (info.isExternal) {
       void handleBeanfunExternalProtocol(targetUrl, win);
+      return { action: 'deny' };
+    }
+    if (!isAllowedBeanfunWindowUrl(targetUrl)) {
+      openUnlistedHttpsExternally(targetUrl);
       return { action: 'deny' };
     }
     return {
@@ -499,6 +522,13 @@ function attachBeanfunNetworkCapture(win) {
 async function scanBeanfunPageDom() {
   if (!beanfunWindow || beanfunWindow.isDestroyed()) {
     return { ok: false, error: '請先開啟 Beanfun 官網視窗' };
+  }
+  const activeUrl = beanfunWindow.webContents.getURL();
+  if (!isBeanfunCoreOrigin(activeUrl)) {
+    return {
+      ok: false,
+      error: '目前視窗不在 Beanfun / Gamania 官方 HTTPS 網域，基於資安考量已略過頁面掃描',
+    };
   }
 
   const script = `(() => {
@@ -885,7 +915,7 @@ function openBeanfunWindow(target = 'login') {
       return;
     }
     beanfunState.status = 'error';
-    beanfunState.statusText = `官網載入失敗 (${errorCode})：${errorDescription || validatedURL}`;
+    beanfunState.statusText = `官網載入失敗 (${errorCode})：${errorDescription || redactUriForLog(validatedURL)}`;
     broadcastBeanfunState();
   });
 

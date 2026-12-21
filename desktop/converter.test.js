@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   DEFAULT_BASE_URL,
+  isSafeDeeplinkUrl,
   normalizeBaseUrl,
   cleanDeeplink,
   isAlreadyJumpUrl,
@@ -53,6 +54,24 @@ test('isAlreadyJumpUrl detects converted jump URLs', () => {
 test('buildJumpUrl throws on empty input or invalid mode', () => {
   assert.throws(() => buildJumpUrl('   ', 'auto'));
   assert.throws(() => buildJumpUrl('myapp://test', 'unknown'));
+});
+
+test('isSafeDeeplinkUrl and buildJumpUrl block XSS and local-file schemes', () => {
+  assert.equal(isSafeDeeplinkUrl('beanfunapp://login?token=123'), true);
+  assert.equal(isSafeDeeplinkUrl('https://tw.games.gamania.com/'), true);
+
+  for (const unsafe of [
+    'javascript:alert(1)',
+    'JavaScript:alert(document.cookie)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'file:///C:/Windows/System32/cmd.exe',
+    'ms-msdt:/id',
+    'not-a-scheme-at-all',
+  ]) {
+    assert.equal(isSafeDeeplinkUrl(unsafe), false, `expected blocked: ${unsafe}`);
+    assert.throws(() => buildJumpUrl(unsafe, 'auto'), `buildJumpUrl should reject: ${unsafe}`);
+  }
 });
 
 test('computeNextVersion increments minor version cleanly (1.0 -> 1.1 -> 1.2)', () => {

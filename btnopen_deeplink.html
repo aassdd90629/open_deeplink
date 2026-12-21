@@ -52,17 +52,48 @@
         
         let deeplinkParam = null;
         
+        const BLOCKED_SCHEMES = new Set([
+            "javascript:",
+            "data:",
+            "vbscript:",
+            "file:",
+            "blob:",
+            "about:",
+            "chrome:",
+            "edge:",
+            "devtools:",
+            "filesystem:",
+            "cmd:",
+            "ms-msdt:",
+            "search-ms:",
+            "shell:"
+        ]);
+
+        function isSafeDeeplink(url) {
+            if (typeof url !== "string") return false;
+            const trimmed = url.trim();
+            if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+            const match = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:)/);
+            if (!match) return false;
+            return !BLOCKED_SCHEMES.has(match[1].toLowerCase());
+        }
+
         if (!encodedToken) {
             deeplinkBox.value = "❌ 錯誤：找不到 token";
             openBtn.disabled = true;
         } else {
             try {
                 // Base64 解碼
-                deeplinkParam = atob(encodedToken);
-                deeplinkBox.value = deeplinkParam;
-                openBtn.addEventListener("click", function () {
-                    window.location.href = deeplinkParam;
-                });
+                deeplinkParam = atob(encodedToken).trim();
+                if (!isSafeDeeplink(deeplinkParam)) {
+                    deeplinkBox.value = "❌ 錯誤：不安全的連結協定，已封鎖跳轉";
+                    openBtn.disabled = true;
+                } else {
+                    deeplinkBox.value = deeplinkParam;
+                    openBtn.addEventListener("click", function () {
+                        window.location.href = deeplinkParam;
+                    });
+                }
             } catch (e) {
                 deeplinkBox.value = "❌ 錯誤：token 無效";
                 openBtn.disabled = true;

@@ -1,11 +1,102 @@
 'use strict';
 
 const jsQR = require('jsqr');
+const { isSafeDeeplinkUrl } = require('./converter');
 
 const BEANFUN_LOGIN_URL =
   'https://tw.games.gamania.com/beanfun_block/bflogin/default.aspx?service=999999_T0';
 const BEANFUN_PORTAL_URL = 'https://tw.games.gamania.com/';
 const BEANFUN_SESSION_PARTITION = 'persist:beanfun-official';
+
+const BEANFUN_CORE_DOMAINS = ['gamania.com', 'beanfun.com'];
+const BEANFUN_WINDOW_ALLOWED_DOMAINS = [
+  'gamania.com',
+  'beanfun.com',
+  'gashpoint.com',
+  'google.com',
+  'gstatic.com',
+  'recaptcha.net',
+  'facebook.com',
+  'apple.com',
+  'line.me',
+];
+
+function matchesDomainSuffix(hostname, domain) {
+  if (typeof hostname !== 'string' || typeof domain !== 'string') {
+    return false;
+  }
+  const h = hostname.toLowerCase();
+  const d = domain.toLowerCase();
+  return h === d || h.endsWith(`.${d}`);
+}
+
+function hasEmbeddedCredentials(parsedUrl) {
+  return Boolean(parsedUrl && (parsedUrl.username || parsedUrl.password));
+}
+
+function isBeanfunCoreOrigin(urlString) {
+  if (typeof urlString !== 'string' || !urlString.trim()) {
+    return false;
+  }
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || hasEmbeddedCredentials(parsed)) {
+    return false;
+  }
+  return BEANFUN_CORE_DOMAINS.some((domain) => matchesDomainSuffix(parsed.hostname, domain));
+}
+
+/**
+ * Restrict in-window navigation to HTTPS on official Beanfun / Gamania and
+ * verification/OAuth domains (reCAPTCHA, Google, etc.), plus `about:blank`.
+ */
+function isAllowedBeanfunWindowUrl(urlString) {
+  if (typeof urlString !== 'string' || !urlString.trim()) {
+    return false;
+  }
+  const trimmed = urlString.trim();
+  if (trimmed === 'about:blank') {
+    return true;
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || hasEmbeddedCredentials(parsed)) {
+    return false;
+  }
+  return BEANFUN_WINDOW_ALLOWED_DOMAINS.some((domain) =>
+    matchesDomainSuffix(parsed.hostname, domain)
+  );
+}
+
+/**
+ * Redact sensitive query/fragment/path tokens from URLs before logging.
+ * Mirrors Beanfun-code's `core::redact::redact_uri`.
+ */
+function redactUriForLog(raw) {
+  if (typeof raw !== 'string' || !raw) {
+    return '[REDACTED](0)';
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return `[REDACTED](${raw.length})`;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return `${parsed.protocol}//[REDACTED](${raw.length})`;
+  }
+  const hadSecretParts = Boolean(parsed.search || parsed.hash || parsed.username || parsed.password);
+  const base = `${parsed.origin}${parsed.pathname}`;
+  return hadSecretParts ? `${base}?[REDACTED]` : base;
+}
 
 const KNOWN_GAME_PROTOCOLS = new Set([
   'beanfun:',
@@ -102,7 +193,7 @@ function isLikelyUrlOrScheme(value) {
     return false;
   }
   const trimmed = value.trim();
-  return /^[a-z][a-z0-9+.-]*:\/\/\S+/i.test(trimmed);
+  return /^[a-z][a-z0-9+.-]*:\/\/\S+/i.test(trimmed) && isSafeDeeplinkUrl(trimmed);
 }
 
 function findFieldsRecursively(node, out, depth = 0) {
@@ -182,7 +273,8 @@ function extractInitLoginPayload(bodyText) {
     findFieldsRecursively(parsed, out);
   }
 
-  const deeplink = out.rawDeeplink ? normalizeBeanfunDeeplink(out.rawDeeplink) : '';
+  const rawCandidate = out.rawDeeplink ? normalizeBeanfunDeeplink(out.rawDeeplink) : '';
+  const deeplink = rawCandidate && isSafeDeeplinkUrl(rawCandidate) ? rawCandidate : '';
   if (!deeplink && !out.qrImage) {
     return null;
   }
@@ -223,7 +315,7 @@ function extractQrPollStatus(bodyText) {
  * Decide whether a network response URL is worth inspecting via CDP.
  */
 function isBeanfunInspectableResponse(urlString, mimeType = '') {
-  if (typeof urlString !== 'string') {
+  if (!isBeanfunCoreOrigin(urlString)) {
     return false;
   }
   let parsed;
@@ -234,10 +326,6 @@ function isBeanfunInspectableResponse(urlString, mimeType = '') {
   }
 
   const host = parsed.hostname.toLowerCase();
-  if (!host.endsWith('gamania.com') && !host.endsWith('beanfun.com')) {
-    return false;
-  }
-
   const lowerPath = parsed.pathname.toLowerCase();
   const isLoginEndpoint =
     lowerPath.includes('initlogin') ||
@@ -406,10 +494,15 @@ function decodeQrFromRgba(rgba, width, height) {
     return null;
   }
 
+  const normalized = normalizeBeanfunDeeplink(text);
+  if (!isSafeDeeplinkUrl(normalized)) {
+    return null;
+  }
+
   return {
     text,
     rawDeeplink: text,
-    deeplink: normalizeBeanfunDeeplink(text),
+    deeplink: normalized,
   };
 }
 
@@ -428,6 +521,10 @@ module.exports = {
   BEANFUN_LOGIN_URL,
   BEANFUN_PORTAL_URL,
   BEANFUN_SESSION_PARTITION,
+  matchesDomainSuffix,
+  isBeanfunCoreOrigin,
+  isAllowedBeanfunWindowUrl,
+  redactUriForLog,
   normalizeBeanfunDeeplink,
   normalizeQrImageDataUrl,
   extractInitLoginPayload,

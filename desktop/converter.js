@@ -7,6 +7,39 @@ const MODE_PAGES = {
   manual: 'btnopen_deeplink.html',
 };
 
+const BLOCKED_DEEPLINK_SCHEMES = new Set([
+  'javascript:',
+  'data:',
+  'vbscript:',
+  'file:',
+  'blob:',
+  'about:',
+  'chrome:',
+  'edge:',
+  'devtools:',
+  'filesystem:',
+  'cmd:',
+  'ms-msdt:',
+  'search-ms:',
+  'shell:',
+]);
+
+function isSafeDeeplinkUrl(rawInput) {
+  if (typeof rawInput !== 'string') {
+    return false;
+  }
+  const cleaned = rawInput.replace(/\s/g, '');
+  if (!cleaned || /[\u0000-\u001f\u007f]/.test(cleaned)) {
+    return false;
+  }
+  const schemeMatch = cleaned.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:)/);
+  if (!schemeMatch) {
+    return false;
+  }
+  const protocol = schemeMatch[1].toLowerCase();
+  return !BLOCKED_DEEPLINK_SCHEMES.has(protocol);
+}
+
 function normalizeBaseUrl(rawBaseUrl) {
   const trimmed = typeof rawBaseUrl === 'string' ? rawBaseUrl.trim() : '';
   const candidate = trimmed || DEFAULT_BASE_URL;
@@ -62,6 +95,9 @@ function buildJumpUrl(rawDeeplink, mode = 'auto', baseUrl = DEFAULT_BASE_URL) {
   if (!deeplink) {
     throw new Error('請輸入 deeplink');
   }
+  if (!isSafeDeeplinkUrl(deeplink)) {
+    throw new Error('Deeplink 協定無效或不安全（已封鎖 javascript: / data: / file: 等危險協定）');
+  }
 
   const normalizedBase = normalizeBaseUrl(baseUrl);
   const encoded = Buffer.from(deeplink, 'utf8').toString('base64');
@@ -90,6 +126,8 @@ function decodeJumpUrl(jumpUrl) {
 module.exports = {
   DEFAULT_BASE_URL,
   MODE_PAGES,
+  BLOCKED_DEEPLINK_SCHEMES,
+  isSafeDeeplinkUrl,
   normalizeBaseUrl,
   cleanDeeplink,
   isAlreadyJumpUrl,

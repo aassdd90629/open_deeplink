@@ -3,6 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  matchesDomainSuffix,
+  isBeanfunCoreOrigin,
+  isAllowedBeanfunWindowUrl,
+  redactUriForLog,
   normalizeBeanfunDeeplink,
   normalizeQrImageDataUrl,
   extractInitLoginPayload,
@@ -402,4 +406,84 @@ test('decodeQrFromRgba returns null on blank image or invalid dimensions', () =>
   const blank = new Uint8ClampedArray(40 * 40 * 4).fill(255);
   assert.equal(decodeQrFromRgba(blank, 40, 40), null);
   assert.equal(decodeQrFromRgba(blank, 10, 10), null);
+});
+
+test('domain suffix matching blocks lookalike hosts like evil-beanfun.com and evil-gamania.com', () => {
+  assert.equal(matchesDomainSuffix('beanfun.com', 'beanfun.com'), true);
+  assert.equal(matchesDomainSuffix('tw.beanfun.com', 'beanfun.com'), true);
+  assert.equal(matchesDomainSuffix('evil-beanfun.com', 'beanfun.com'), false);
+  assert.equal(matchesDomainSuffix('evil-gamania.com', 'gamania.com'), false);
+
+  assert.equal(
+    isBeanfunInspectableResponse(
+      'https://evil-gamania.com/Login/InitLogin',
+      'application/json'
+    ),
+    false
+  );
+  assert.equal(
+    isBeanfunInspectableResponse(
+      'http://login.games.gamania.com/Login/InitLogin',
+      'application/json'
+    ),
+    false
+  );
+  assert.equal(
+    isBeanfunCoreOrigin('https://login.games.gamania.com@evil.com/Login/InitLogin'),
+    false
+  );
+  assert.equal(
+    isBeanfunCoreOrigin('https://user:pass@login.games.gamania.com/Login/Index'),
+    false
+  );
+});
+
+test('isAllowedBeanfunWindowUrl enforces HTTPS and allowlisted official/auth domains', () => {
+  assert.equal(isAllowedBeanfunWindowUrl('about:blank'), true);
+  assert.equal(isAllowedBeanfunWindowUrl('https://login.games.gamania.com/Login/Index'), true);
+  assert.equal(isAllowedBeanfunWindowUrl('https://tw.games.gamania.com/'), true);
+  assert.equal(isAllowedBeanfunWindowUrl('https://www.google.com/recaptcha/api2/anchor'), true);
+
+  assert.equal(isAllowedBeanfunWindowUrl('http://tw.games.gamania.com/'), false);
+  assert.equal(isAllowedBeanfunWindowUrl('https://evil-gamania.com/login'), false);
+  assert.equal(isAllowedBeanfunWindowUrl('https://phishing.example.com/'), false);
+  assert.equal(isAllowedBeanfunWindowUrl('javascript:alert(1)'), false);
+  assert.equal(isAllowedBeanfunWindowUrl('file:///C:/Windows/win.ini'), false);
+});
+
+test('redactUriForLog strips query/fragment and masks custom protocol tokens', () => {
+  assert.equal(
+    redactUriForLog('https://login.games.gamania.com/Login/Index?pSKey=SECRET123'),
+    'https://login.games.gamania.com/Login/Index?[REDACTED]'
+  );
+  assert.equal(
+    redactUriForLog('https://tw.games.gamania.com/index.aspx#mltoken=SECRET'),
+    'https://tw.games.gamania.com/index.aspx?[REDACTED]'
+  );
+  assert.equal(
+    redactUriForLog('https://tw.games.gamania.com/index.aspx'),
+    'https://tw.games.gamania.com/index.aspx'
+  );
+  const redactedCustom = redactUriForLog('ngm://launch/-passarg:sessSECRET123456');
+  assert.ok(redactedCustom.startsWith('ngm://[REDACTED]'));
+  assert.equal(redactedCustom.includes('SECRET123456'), false);
+});
+
+test('decodeQrFromBgra rejects QR codes carrying dangerous javascript: payloads', () => {
+  const mat = encodeVersion1LQrMatrix('javascript:x=1');
+  const scale = 6;
+  const size = mat.length * scale;
+  const bgra = Buffer.alloc(size * size * 4, 255);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (mat[Math.floor(y / scale)][Math.floor(x / scale)] === 1) {
+        const idx = (y * size + x) * 4;
+        bgra[idx] = 0;
+        bgra[idx + 1] = 0;
+        bgra[idx + 2] = 0;
+        bgra[idx + 3] = 255;
+      }
+    }
+  }
+  assert.equal(decodeQrFromBgra(bgra, size, size), null);
 });
