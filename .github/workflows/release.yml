@@ -1,0 +1,133 @@
+name: Build and Release Windows Portable
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '發佈版本標籤（例如 v1.4；留空則自動使用 package.json 版本號）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Resolve release metadata
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $rawTag = ''
+          if ($env:EVENT_NAME -eq 'push') {
+            $rawTag = $env:REF_NAME.Trim()
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $rawTag = $env:INPUT_TAG.Trim()
+          } else {
+            $pkg = Get-Content -Path 'package.json' -Raw | ConvertFrom-Json
+            if ($pkg.version -match '^(\d+)\.(\d+)\.0$') {
+              $rawTag = "v$($Matches[1]).$($Matches[2])"
+            } else {
+              $rawTag = "v$($pkg.version)"
+            }
+          }
+
+          if ($rawTag -notmatch '^v(\d+)\.(\d+)(?:\.(\d+))?$') {
+            throw "無效的版本標籤格式：$rawTag（請使用 v1.4 或 v1.4.1 格式）"
+          }
+
+          $major = $Matches[1]
+          $minor = $Matches[2]
+          $patch = if ($Matches[3]) { $Matches[3] } else { '0' }
+          $semver = "$major.$minor.$patch"
+          $display = if ($patch -eq '0') { "$major.$minor" } else { $semver }
+          $artifact = "Open-Deeplink-Portable-$display.exe"
+
+          "tag=$rawTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "display=$display" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "artifact=$artifact" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "Release Tag: $rawTag | SemVer: $semver | Artifact: $artifact"
+
+      - name: Build Windows portable executable
+        shell: pwsh
+        env:
+          BUILD_SEMVER: ${{ steps.meta.outputs.semver }}
+          BUILD_ARTIFACT: ${{ steps.meta.outputs.artifact }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npx electron-builder --win portable --publish never "-c.extraMetadata.version=$env:BUILD_SEMVER" "-c.portable.artifactName=$env:BUILD_ARTIFACT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $exePath = Join-Path 'dist' $env:BUILD_ARTIFACT
+          if (-not (Test-Path -Path $exePath)) {
+            throw "找不到打包產出檔案：$exePath"
+          }
+
+          $hash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $env:BUILD_ARTIFACT" | Set-Content -Path 'dist/SHA256SUMS.txt' -Encoding ascii
+          Write-Host "SHA256: $hash  $env:BUILD_ARTIFACT"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          BUILD_ARTIFACT: ${{ steps.meta.outputs.artifact }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exePath = Join-Path 'dist' $env:BUILD_ARTIFACT
+          $shaPath = 'dist/SHA256SUMS.txt'
+
+          $ErrorActionPreference = 'Continue'
+          gh release view $env:RELEASE_TAG 1>$null 2>$null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+
+          if ($releaseExists) {
+            Write-Host "Release $env:RELEASE_TAG 已存在，更新附件..."
+            gh release upload $env:RELEASE_TAG $exePath $shaPath --clobber
+          } else {
+            Write-Host "建立新 Release：$env:RELEASE_TAG"
+            $argsList = @(
+              'release', 'create', $env:RELEASE_TAG,
+              $exePath, $shaPath,
+              '--title', $env:RELEASE_TAG,
+              '--generate-notes',
+              '--latest'
+            )
+            if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+              $argsList += @('--target', $env:COMMIT_SHA)
+            }
+            & gh @argsList
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
