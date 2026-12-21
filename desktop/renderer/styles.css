@@ -114,9 +114,24 @@ body {
   color: #93c5fd;
   background: rgba(59, 130, 246, 0.14);
   border: 1px solid rgba(59, 130, 246, 0.25);
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 999px;
   line-height: 1.4;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.version-pill:hover {
+  background: rgba(59, 130, 246, 0.24);
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+.version-pill.has-update {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.48);
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.28);
 }
 
 .nav-tabs {
@@ -215,6 +230,86 @@ body {
   min-height: 0;
   overflow-y: auto;
   padding: 16px 18px 18px;
+}
+
+.update-banner {
+  max-width: 640px;
+  margin: 0 auto 12px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.55), rgba(15, 23, 42, 0.88));
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  box-shadow: var(--specular), 0 8px 20px rgba(2, 6, 23, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  animation: viewReveal 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.update-banner[hidden] {
+  display: none;
+}
+
+.update-banner-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.update-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.update-badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--emerald);
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.9);
+  flex-shrink: 0;
+}
+
+.update-banner-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ecfdf5;
+}
+
+.update-banner-summary {
+  font-size: 11.5px;
+  color: #a7f3d0;
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.update-btn-primary {
+  background: linear-gradient(135deg, #059669, #0891b2);
+  border: 1px solid rgba(110, 231, 183, 0.4);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+
+.update-btn-primary:hover {
+  filter: brightness(1.1);
 }
 
 .main-content::-webkit-scrollbar {

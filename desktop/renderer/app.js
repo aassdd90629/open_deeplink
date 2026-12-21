@@ -3,9 +3,11 @@
 const state = {
   settings: null,
   defaultBaseUrl: 'https://aassdd90629.github.io/open_deeplink',
+  appVersion: '1.0',
   isPackaged: false,
   lastOutputUrl: '',
   beanfun: null,
+  update: null,
 };
 
 const els = {
@@ -68,6 +70,17 @@ const els = {
   launchAtLoginToggle: document.getElementById('launchAtLoginToggle'),
   launchAtLoginDesc: document.getElementById('launchAtLoginDesc'),
   quitAppBtn: document.getElementById('quitAppBtn'),
+
+  checkUpdatesToggle: document.getElementById('checkUpdatesToggle'),
+  checkUpdateBtn: document.getElementById('checkUpdateBtn'),
+  openReleasesBtn: document.getElementById('openReleasesBtn'),
+  updateStatusText: document.getElementById('updateStatusText'),
+  updateBanner: document.getElementById('updateBanner'),
+  updateBannerTitle: document.getElementById('updateBannerTitle'),
+  updateBannerSummary: document.getElementById('updateBannerSummary'),
+  updateDownloadBtn: document.getElementById('updateDownloadBtn'),
+  updateNotesBtn: document.getElementById('updateNotesBtn'),
+  updateSkipBtn: document.getElementById('updateSkipBtn'),
 
   toast: document.getElementById('toast'),
   toastMessage: document.getElementById('toastMessage'),
@@ -219,6 +232,51 @@ function syncBeanfunToConverter(bf, showMessage = false) {
   }
 }
 
+function renderUpdateState() {
+  const upd = state.update;
+  const curLabel = `v${state.appVersion}`;
+  if (!upd) {
+    els.appVersion.textContent = curLabel;
+    els.appVersion.classList.remove('has-update');
+    els.updateBanner.hidden = true;
+    els.updateStatusText.textContent = `目前版本：${curLabel}`;
+    return;
+  }
+
+  const showBanner = Boolean(upd.hasUpdate && !upd.skipped);
+  els.updateBanner.hidden = !showBanner;
+
+  if (showBanner) {
+    els.appVersion.textContent = `${curLabel} → v${upd.latestDisplay}`;
+    els.appVersion.classList.add('has-update');
+    els.appVersion.title = `有新版本 v${upd.latestDisplay}，點擊前往下載`;
+    els.updateBannerTitle.textContent = `發現新版本 v${upd.latestDisplay}`;
+    els.updateBannerSummary.textContent =
+      upd.summary || '已有新版本發佈於 GitHub Releases，建議下載新版免安裝程式。';
+    els.updateDownloadBtn.textContent = upd.downloadUrl ? '直接下載 .exe' : '前往下載頁';
+  } else {
+    els.appVersion.textContent = curLabel;
+    els.appVersion.classList.remove('has-update');
+    els.appVersion.title = '點擊查看版本與更新';
+  }
+
+  els.checkUpdateBtn.disabled = upd.status === 'checking';
+  els.checkUpdateBtn.textContent = upd.status === 'checking' ? '檢查中...' : '立即檢查更新';
+
+  if (upd.status === 'checking') {
+    els.updateStatusText.textContent = `目前版本：${curLabel}（正在向 GitHub 查詢最新版本...）`;
+  } else if (upd.status === 'available') {
+    const skippedTag = upd.skipped ? '（已略過提醒）' : '';
+    els.updateStatusText.textContent = `目前版本：${curLabel}・最新正式版：v${upd.latestDisplay}${skippedTag}`;
+  } else if (upd.status === 'up_to_date') {
+    els.updateStatusText.textContent = `目前版本：${curLabel}（已是最新版本）`;
+  } else if (upd.status === 'error') {
+    els.updateStatusText.textContent = `目前版本：${curLabel}・${upd.error || '檢查更新失敗'}`;
+  } else {
+    els.updateStatusText.textContent = `目前版本：${curLabel}`;
+  }
+}
+
 function updateCharCount() {
   const cleanedLen = els.deeplinkInput.value.replace(/\s/g, '').length;
   els.charCount.textContent = `${cleanedLen} 字元`;
@@ -278,6 +336,7 @@ function syncUiFromState() {
     radio.checked = radio.value === settings.quickConvertMode;
   });
 
+  els.checkUpdatesToggle.checked = settings.checkUpdatesOnStartup !== false;
   els.autoCopyBeanfunToggle.checked = settings.autoCopyBeanfunJumpUrl !== false;
   els.minimizeToTrayToggle.checked = Boolean(settings.minimizeToTray);
   els.showNotificationsToggle.checked = Boolean(settings.showNotifications);
@@ -336,6 +395,7 @@ async function handleSaveSettings(event) {
   const payload = {
     baseUrl: els.baseUrlInput.value.trim() || state.defaultBaseUrl,
     quickConvertMode: checkedMode ? checkedMode.value : 'auto',
+    checkUpdatesOnStartup: els.checkUpdatesToggle.checked,
     autoCopyBeanfunJumpUrl: els.autoCopyBeanfunToggle.checked,
     minimizeToTray: els.minimizeToTrayToggle.checked,
     showNotifications: els.showNotificationsToggle.checked,
@@ -519,6 +579,65 @@ function bindEvents() {
   els.settingsForm.addEventListener('submit', handleSaveSettings);
   els.quitAppBtn.addEventListener('click', () => window.desktopAPI.quitApp());
 
+  els.appVersion.addEventListener('click', async () => {
+    if (state.update?.hasUpdate && !state.update?.skipped) {
+      const target = state.update.releaseUrl || 'https://github.com/aassdd90629/open_deeplink/releases/latest';
+      await window.desktopAPI.openExternal(target);
+      return;
+    }
+    switchView('settings');
+  });
+
+  els.updateDownloadBtn.addEventListener('click', async () => {
+    const target =
+      state.update?.downloadUrl ||
+      state.update?.releaseUrl ||
+      'https://github.com/aassdd90629/open_deeplink/releases/latest';
+    const res = await window.desktopAPI.openExternal(target);
+    if (!res.ok) {
+      showToast(res.error || '無法開啟下載連結', 'error');
+    }
+  });
+
+  els.updateNotesBtn.addEventListener('click', async () => {
+    const target =
+      state.update?.releaseUrl || 'https://github.com/aassdd90629/open_deeplink/releases/latest';
+    const res = await window.desktopAPI.openExternal(target);
+    if (!res.ok) {
+      showToast(res.error || '無法開啟更新頁面', 'error');
+    }
+  });
+
+  els.updateSkipBtn.addEventListener('click', async () => {
+    const res = await window.desktopAPI.skipUpdateVersion(state.update?.latestVersion || '');
+    if (res?.state) {
+      state.update = res.state;
+      renderUpdateState();
+    }
+    showToast('已略過此版本更新提醒');
+  });
+
+  els.checkUpdateBtn.addEventListener('click', async () => {
+    const res = await window.desktopAPI.checkForUpdates();
+    if (res?.state) {
+      state.update = res.state;
+      renderUpdateState();
+    }
+    if (!res.ok) {
+      showToast(res.error || '檢查更新失敗', 'error');
+    } else if (res.state?.hasUpdate) {
+      showToast(`發現新版本 v${res.state.latestDisplay}`, 'success');
+    } else {
+      showToast('目前已是最新版本', 'success');
+    }
+  });
+
+  els.openReleasesBtn.addEventListener('click', async () => {
+    const target =
+      state.update?.releaseUrl || 'https://github.com/aassdd90629/open_deeplink/releases/latest';
+    await window.desktopAPI.openExternal(target);
+  });
+
   window.desktopAPI.onQuickConvertResult((payload) => {
     if (!payload.ok) {
       if (payload.source !== 'ui') {
@@ -569,21 +688,29 @@ function bindEvents() {
       showToast('已從官網擷取 QR Code 圖片', 'success');
     }
   });
+
+  window.desktopAPI.onUpdateState((updState) => {
+    state.update = updState;
+    renderUpdateState();
+  });
 }
 
 async function init() {
   bindEvents();
-  const [initial, bfInitial] = await Promise.all([
+  const [initial, bfInitial, updInitial] = await Promise.all([
     window.desktopAPI.getState(),
     window.desktopAPI.getBeanfunState(),
+    window.desktopAPI.getUpdateState(),
   ]);
   state.settings = initial.settings;
   state.defaultBaseUrl = initial.defaultBaseUrl || state.defaultBaseUrl;
+  state.appVersion = initial.appVersion || '1.0';
   state.isPackaged = Boolean(initial.isPackaged);
   state.beanfun = bfInitial;
-  els.appVersion.textContent = `v${initial.appVersion}`;
+  state.update = updInitial;
   syncUiFromState();
   renderBeanfunState();
+  renderUpdateState();
   updateCharCount();
 }
 

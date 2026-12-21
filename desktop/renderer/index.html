@@ -20,7 +20,7 @@
         </div>
         <div class="brand-meta">
           <h1 class="brand-title">Open Deeplink</h1>
-          <span class="version-pill" id="appVersion">v1.0</span>
+          <button type="button" class="version-pill" id="appVersion" title="點擊查看版本與更新">v1.0</button>
         </div>
       </div>
 
@@ -116,6 +116,22 @@
     </header>
 
     <main class="main-content">
+      <!-- 新版本更新提示橫幅 -->
+      <div class="update-banner" id="updateBanner" hidden>
+        <div class="update-banner-info">
+          <div class="update-banner-head">
+            <span class="update-badge-dot"></span>
+            <strong class="update-banner-title" id="updateBannerTitle">發現新版本</strong>
+          </div>
+          <p class="update-banner-summary" id="updateBannerSummary"></p>
+        </div>
+        <div class="update-banner-actions">
+          <button type="button" class="update-btn-primary" id="updateDownloadBtn">下載新版</button>
+          <button type="button" class="micro-btn" id="updateNotesBtn">查看內容</button>
+          <button type="button" class="micro-btn micro-btn-subtle" id="updateSkipBtn">略過</button>
+        </div>
+      </div>
+
       <!-- 轉換工具畫面 -->
       <section class="view is-active" id="viewConverter" aria-labelledby="tabConverter">
         <div class="glass-card input-card">
@@ -417,6 +433,14 @@
 
             <label class="toggle-row">
               <div class="setting-info">
+                <div class="setting-title">啟動時自動檢查更新</div>
+                <div class="setting-desc">開啟程式後於背景檢查 GitHub 最新正式版本並顯示提醒</div>
+              </div>
+              <input type="checkbox" id="checkUpdatesToggle" class="switch-input" />
+            </label>
+
+            <label class="toggle-row">
+              <div class="setting-info">
                 <div class="setting-title">官網擷取後自動複製 https 跳轉網址</div>
                 <div class="setting-desc">從 Beanfun 官網抓到 DeepLink 時，自動套用預設模式轉換並複製</div>
               </div>
@@ -446,6 +470,26 @@
               </div>
               <input type="checkbox" id="launchAtLoginToggle" class="switch-input" />
             </label>
+          </div>
+
+          <div class="glass-card">
+            <div class="card-header">
+              <div class="card-heading">
+                <span class="heading-icon heading-icon-emerald">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                </span>
+                <span class="section-label">版本與更新</span>
+              </div>
+              <div class="inline-actions">
+                <button type="button" class="micro-btn" id="openReleasesBtn">Releases 頁面</button>
+                <button type="button" class="micro-btn micro-btn-emerald" id="checkUpdateBtn">立即檢查更新</button>
+              </div>
+            </div>
+            <p class="helper-text" id="updateStatusText">目前版本：v1.0</p>
           </div>
 
           <div class="settings-footer">

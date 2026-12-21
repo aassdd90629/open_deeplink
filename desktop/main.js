@@ -40,6 +40,11 @@ const {
   isBeanfunPortalLanding,
   decodeQrFromBgra,
 } = require('./beanfun');
+const {
+  RELEASES_PAGE_URL,
+  checkForUpdates,
+  isValidGithubReleaseUrl,
+} = require('./updater');
 
 const DEFAULT_SETTINGS = {
   baseUrl: DEFAULT_BASE_URL,
@@ -48,6 +53,8 @@ const DEFAULT_SETTINGS = {
   showNotifications: true,
   quickConvertMode: 'auto',
   autoCopyBeanfunJumpUrl: true,
+  checkUpdatesOnStartup: true,
+  skippedUpdateVersion: '',
 };
 
 let mainWindow = null;
@@ -58,8 +65,30 @@ let hasShownTrayHint = false;
 let lastBlurredAt = 0;
 let currentSettings = { ...DEFAULT_SETTINGS };
 let lastAutoCopiedDeeplink = '';
+let isCheckingUpdates = false;
+let lastNotifiedUpdateVersion = '';
 
 let beanfunState = createInitialBeanfunState();
+let updateState = createInitialUpdateState();
+
+function createInitialUpdateState() {
+  return {
+    status: 'idle', // 'idle' | 'checking' | 'available' | 'up_to_date' | 'error'
+    hasUpdate: false,
+    skipped: false,
+    currentVersion: '',
+    latestVersion: '',
+    latestDisplay: '',
+    tagName: '',
+    releaseName: '',
+    releaseUrl: RELEASES_PAGE_URL,
+    downloadUrl: '',
+    assetName: '',
+    summary: '',
+    checkedAt: null,
+    error: '',
+  };
+}
 
 function createInitialBeanfunState() {
   return {
@@ -106,6 +135,12 @@ function loadSettings() {
         raw.autoCopyBeanfunJumpUrl !== undefined
           ? Boolean(raw.autoCopyBeanfunJumpUrl)
           : DEFAULT_SETTINGS.autoCopyBeanfunJumpUrl,
+      checkUpdatesOnStartup:
+        raw.checkUpdatesOnStartup !== undefined
+          ? Boolean(raw.checkUpdatesOnStartup)
+          : DEFAULT_SETTINGS.checkUpdatesOnStartup,
+      skippedUpdateVersion:
+        typeof raw.skippedUpdateVersion === 'string' ? raw.skippedUpdateVersion.trim() : '',
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -190,6 +225,102 @@ function notifyRenderer(channel, payload) {
 
 function broadcastBeanfunState() {
   notifyRenderer('beanfun:state', { ...beanfunState });
+}
+
+function broadcastUpdateState() {
+  notifyRenderer('update:state', { ...updateState });
+}
+
+async function runUpdateCheck({ silent = false } = {}) {
+  if (isCheckingUpdates) {
+    return { ok: true, state: { ...updateState } };
+  }
+  isCheckingUpdates = true;
+
+  if (!silent) {
+    updateState = {
+      ...updateState,
+      status: 'checking',
+      error: '',
+    };
+    broadcastUpdateState();
+  }
+
+  try {
+    const res = await checkForUpdates(app.getVersion());
+    if (!res.ok) {
+      if (silent) {
+        return { ok: false, error: res.error, state: { ...updateState } };
+      }
+      updateState = {
+        ...updateState,
+        status: 'error',
+        error: res.error || '檢查更新失敗',
+        checkedAt: Date.now(),
+      };
+      broadcastUpdateState();
+      return { ok: false, error: updateState.error, state: { ...updateState } };
+    }
+
+    if (res.hasUpdate) {
+      let isSkipped = Boolean(
+        silent &&
+          currentSettings.skippedUpdateVersion &&
+          currentSettings.skippedUpdateVersion === res.latestVersion
+      );
+      if (!silent && currentSettings.skippedUpdateVersion === res.latestVersion) {
+        currentSettings.skippedUpdateVersion = '';
+        persistSettings(currentSettings);
+        isSkipped = false;
+      }
+
+      updateState = {
+        status: 'available',
+        hasUpdate: true,
+        skipped: isSkipped,
+        currentVersion: res.currentVersion,
+        latestVersion: res.latestVersion,
+        latestDisplay: res.latestDisplay,
+        tagName: res.tagName,
+        releaseName: res.releaseName,
+        releaseUrl: res.releaseUrl,
+        downloadUrl: res.downloadUrl,
+        assetName: res.assetName,
+        summary: res.summary,
+        checkedAt: Date.now(),
+        error: '',
+      };
+      broadcastUpdateState();
+      updateTrayMenu();
+
+      if (!isSkipped && lastNotifiedUpdateVersion !== res.latestVersion) {
+        lastNotifiedUpdateVersion = res.latestVersion;
+        if (silent) {
+          showNotification(
+            `發現新版本 v${res.latestDisplay}`,
+            res.summary || '點擊視窗內的更新提示即可前往 GitHub 下載最新版本。'
+          );
+        }
+      }
+      return { ok: true, state: { ...updateState } };
+    }
+
+    updateState = {
+      ...createInitialUpdateState(),
+      status: 'up_to_date',
+      hasUpdate: false,
+      currentVersion: res.currentVersion,
+      latestVersion: res.latestVersion,
+      latestDisplay: res.latestDisplay,
+      releaseUrl: res.releaseUrl || RELEASES_PAGE_URL,
+      checkedAt: Date.now(),
+    };
+    broadcastUpdateState();
+    updateTrayMenu();
+    return { ok: true, state: { ...updateState } };
+  } finally {
+    isCheckingUpdates = false;
+  }
 }
 
 function recomputeBeanfunJumpUrls() {
@@ -1028,6 +1159,23 @@ function updateTrayMenu() {
       },
     },
     { type: 'separator' },
+    updateState.hasUpdate && !updateState.skipped
+      ? {
+          label: `發現新版本 v${updateState.latestDisplay}（前往下載）`,
+          click: () => {
+            const target =
+              (isValidGithubReleaseUrl(updateState.releaseUrl) && updateState.releaseUrl) ||
+              RELEASES_PAGE_URL;
+            void shell.openExternal(target);
+          },
+        }
+      : {
+          label: '檢查更新',
+          click: async () => {
+            showMainWindow();
+            await runUpdateCheck({ silent: false });
+          },
+        },
     {
       label: '結束 Open Deeplink',
       click: () => {
@@ -1136,6 +1284,14 @@ function registerIpcHandlers() {
         next.autoCopyBeanfunJumpUrl !== undefined
           ? Boolean(next.autoCopyBeanfunJumpUrl)
           : currentSettings.autoCopyBeanfunJumpUrl;
+      next.checkUpdatesOnStartup =
+        next.checkUpdatesOnStartup !== undefined
+          ? Boolean(next.checkUpdatesOnStartup)
+          : currentSettings.checkUpdatesOnStartup;
+      next.skippedUpdateVersion =
+        typeof next.skippedUpdateVersion === 'string'
+          ? next.skippedUpdateVersion.trim()
+          : currentSettings.skippedUpdateVersion;
 
       currentSettings = next;
       persistSettings(currentSettings);
@@ -1254,6 +1410,26 @@ function registerIpcHandlers() {
     return { ok: true, state: { ...beanfunState } };
   });
 
+  ipcMain.handle('update:get-state', () => ({ ...updateState }));
+
+  ipcMain.handle('update:check', () => runUpdateCheck({ silent: false }));
+
+  ipcMain.handle('update:skip', (_event, version) => {
+    const targetVer =
+      typeof version === 'string' && version.trim() ? version.trim() : updateState.latestVersion;
+    if (targetVer) {
+      currentSettings.skippedUpdateVersion = targetVer;
+      persistSettings(currentSettings);
+    }
+    updateState = {
+      ...updateState,
+      skipped: true,
+    };
+    broadcastUpdateState();
+    updateTrayMenu();
+    return { ok: true, state: { ...updateState } };
+  });
+
   ipcMain.handle('clipboard:quick-convert', (_event, mode) => {
     return handleQuickConvertClipboard(mode || currentSettings.quickConvertMode, 'ui');
   });
@@ -1318,6 +1494,14 @@ if (!gotTheLock) {
     registerIpcHandlers();
     createTray();
     createMainWindow();
+
+    if (currentSettings.checkUpdatesOnStartup) {
+      setTimeout(() => {
+        if (!isQuitting) {
+          void runUpdateCheck({ silent: true });
+        }
+      }, 3500);
+    }
 
     app.on('activate', () => {
       showMainWindow();

@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   scanBeanfunDom: () => ipcRenderer.invoke('beanfun:scan-dom'),
   clearBeanfunSession: () => ipcRenderer.invoke('beanfun:clear-session'),
   closeBeanfun: () => ipcRenderer.invoke('beanfun:close'),
+  getUpdateState: () => ipcRenderer.invoke('update:get-state'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  skipUpdateVersion: (version) => ipcRenderer.invoke('update:skip', version),
   hideToTray: () => ipcRenderer.invoke('window:hide-to-tray'),
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
@@ -53,5 +56,11 @@ contextBridge.exposeInMainWorld('desktopAPI', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('beanfun:captured', listener);
     return () => ipcRenderer.removeListener('beanfun:captured', listener);
+  },
+
+  onUpdateState: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('update:state', listener);
+    return () => ipcRenderer.removeListener('update:state', listener);
   },
 });

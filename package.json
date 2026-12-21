@@ -5,7 +5,7 @@
   "main": "desktop/main.js",
   "scripts": {
     "start": "node desktop/start.js",
-    "test": "node --test desktop/converter.test.js desktop/beanfun.test.js",
+    "test": "node --test desktop/converter.test.js desktop/beanfun.test.js desktop/updater.test.js",
     "build": "node desktop/build.js"
   },
   "keywords": [
