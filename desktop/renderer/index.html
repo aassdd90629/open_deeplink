@@ -42,6 +42,26 @@
         <button
           type="button"
           class="nav-tab"
+          id="tabBeanfun"
+          role="tab"
+          aria-selected="false"
+          data-view="beanfun"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <path d="M14 14h3v3h-3z" />
+            <path d="M20 14v3h-1" />
+            <path d="M14 20h3" />
+            <path d="M20 20h1" />
+          </svg>
+          <span>官網 QR</span>
+          <span class="nav-status-dot" id="beanfunNavDot" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="nav-tab"
           id="tabSettings"
           role="tab"
           aria-selected="false"
@@ -110,6 +130,15 @@
               <label for="deeplinkInput" class="section-label">輸入 Deeplink</label>
             </div>
             <div class="inline-actions">
+              <button type="button" class="micro-btn micro-btn-emerald" id="openBeanfunQuickBtn" title="開啟 Beanfun 官網自動擷取 QR 與 DeepLink">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <path d="M14 14h3v3h-3z" />
+                </svg>
+                <span>官網抓 QR</span>
+              </button>
               <button type="button" class="micro-btn" id="pasteBtn">
                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
@@ -223,6 +252,110 @@
         </div>
       </section>
 
+      <!-- Beanfun 官網 QR / DeepLink 擷取畫面 -->
+      <section class="view" id="viewBeanfun" aria-labelledby="tabBeanfun">
+        <div class="glass-card bf-control-card">
+          <div class="card-header">
+            <div class="card-heading">
+              <span class="heading-icon heading-icon-emerald">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <path d="M14 14h3v3h-3z" />
+                </svg>
+              </span>
+              <span class="section-label">Beanfun 官網登入視窗</span>
+              <span class="mode-badge" id="bfStatusBadge">未開啟</span>
+            </div>
+            <div class="inline-actions">
+              <button type="button" class="micro-btn" id="bfReloadBtn" disabled title="重新整理官網頁面以刷新 QR">
+                <span>重新整理</span>
+              </button>
+              <button type="button" class="micro-btn" id="bfScanDomBtn" disabled title="備援：從目前頁面擷取 QR 圖片並反解 DeepLink">
+                <span>掃描 / 反解 QR</span>
+              </button>
+            </div>
+          </div>
+
+          <p class="bf-status-text" id="bfStatusText">
+            開啟真實 Beanfun 官網登入頁，自動攔截 QR Code 與 DeepLink 並轉成可點的 https:// 跳轉網址；手機確認後即可在官網視窗啟動遊戲。
+          </p>
+
+          <div class="bf-toolbar">
+            <button type="button" class="bf-primary-btn" id="bfOpenBtn">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                <polyline points="15 3 21 3 21 9" />
+                <line x1="10" y1="14" x2="21" y2="3" />
+              </svg>
+              <span id="bfOpenBtnLabel">開啟官網登入頁</span>
+            </button>
+            <button type="button" class="micro-btn" id="bfOpenPortalBtn" title="前往 Beanfun 官網首頁啟動遊戲">
+              <span>前往官網首頁</span>
+            </button>
+            <button type="button" class="micro-btn micro-btn-subtle" id="bfClearSessionBtn" title="清除官網 Cookie 以切換帳號或強制重登">
+              <span>清除登入狀態</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="glass-card bf-capture-card">
+          <div class="card-header">
+            <div class="card-heading">
+              <span class="section-label">擷取結果與 https 跳轉網址</span>
+              <span class="mode-badge" id="bfSourceBadge">待擷取</span>
+            </div>
+            <div class="inline-actions">
+              <button type="button" class="micro-btn" id="bfCopyRawBtn" disabled>
+                <span>複製原始 DeepLink</span>
+              </button>
+              <button type="button" class="micro-btn" id="bfSendToConverterBtn" disabled>
+                <span>帶入轉換頁</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="bf-result-layout">
+            <div class="bf-qr-column">
+              <div class="bf-qr-frame" id="bfQrFrame">
+                <img id="bfQrImage" class="bf-qr-img" alt="Beanfun QR Code" />
+                <div class="bf-qr-empty" id="bfQrEmpty">尚未擷取 QR</div>
+              </div>
+              <button type="button" class="micro-btn bf-qr-copy-btn" id="bfCopyQrBtn" disabled>
+                <span>複製 QR 圖片</span>
+              </button>
+            </div>
+
+            <div class="bf-links-column">
+              <div class="bf-link-actions">
+                <button type="button" class="bf-copy-btn bf-copy-auto" id="bfCopyAutoBtn" disabled>
+                  <span class="bf-copy-title">複製自動跳轉 https</span>
+                  <span class="bf-copy-sub">點開即喚起 Beanfun APP</span>
+                </button>
+                <button type="button" class="bf-copy-btn bf-copy-manual" id="bfCopyManualBtn" disabled>
+                  <span class="bf-copy-title">複製手動跳轉 https</span>
+                  <span class="bf-copy-sub">進入頁面後點按鈕開啟</span>
+                </button>
+              </div>
+
+              <div class="bf-field-label">
+                <span>已轉換 https:// 跳轉網址</span>
+                <button type="button" class="micro-btn" id="bfOpenJumpBtn" disabled>開啟測試</button>
+              </div>
+              <div class="output-well bf-url-well" id="bfJumpUrlPreview">
+                打開官網登入頁後，系統會自動攔截 DeepLink 並產生可點擊的 https:// 連結。
+              </div>
+
+              <div class="bf-field-label">
+                <span>原始 DeepLink（已自動解包）</span>
+              </div>
+              <div class="bf-raw-well" id="bfRawDeeplinkPreview">尚無資料</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- 設定畫面 -->
       <section class="view" id="viewSettings" aria-labelledby="tabSettings">
         <form id="settingsForm" class="settings-stack" novalidate>
@@ -281,6 +414,14 @@
                 </label>
               </div>
             </div>
+
+            <label class="toggle-row">
+              <div class="setting-info">
+                <div class="setting-title">官網擷取後自動複製 https 跳轉網址</div>
+                <div class="setting-desc">從 Beanfun 官網抓到 DeepLink 時，自動套用預設模式轉換並複製</div>
+              </div>
+              <input type="checkbox" id="autoCopyBeanfunToggle" class="switch-input" />
+            </label>
 
             <label class="toggle-row">
               <div class="setting-info">
