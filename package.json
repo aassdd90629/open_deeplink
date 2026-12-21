@@ -1,0 +1,50 @@
+{
+  "name": "open-deeplink-desktop",
+  "version": "1.2.0",
+  "description": "Open Deeplink 桌面應用版 — 快速轉換與複製自動／手動跳轉網址，支援系統匣常駐",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "node desktop/start.js",
+    "test": "node --test desktop/converter.test.js",
+    "build": "node desktop/build.js"
+  },
+  "keywords": [
+    "deeplink",
+    "electron",
+    "desktop"
+  ],
+  "author": "aassdd90629",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.open-deeplink.desktop",
+    "productName": "Open Deeplink",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "desktop/**/*",
+      "package.json",
+      "!desktop/**/*.test.js",
+      "!desktop/start.js",
+      "!desktop/build.js"
+    ],
+    "win": {
+      "icon": "desktop/assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Open-Deeplink-Portable-1.2.exe"
+    }
+  }
+}
